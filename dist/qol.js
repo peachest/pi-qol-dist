@@ -2994,6 +2994,7 @@ var MAX_TIMER_DELAY_MS = 2147e6;
 var DEFAULT_BUFFER_SECONDS = 10;
 var DEFAULT_MAX_DELAY_MINUTES = 24 * 60;
 var RATE_LIMIT_TOKEN = "[rate-limit]";
+var CODEX_TERMINAL_429_TEXT = /\bYou have hit your ChatGPT usage limit\b|\bServer requested \d+s retry delay \(max: \d+s\)/;
 var DEFAULT_CLOCK = {
   now: () => Date.now(),
   setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
@@ -3286,6 +3287,10 @@ function createRateLimitAutoResumeController(pi, clock = DEFAULT_CLOCK) {
     },
     noteAgentEnd(event, ctx) {
       const assistant = lastAssistantMessage(event, ctx);
+      if (assistant?.stopReason === "aborted") {
+        latestHint = void 0;
+        return false;
+      }
       const text = messageText(assistant);
       const textShowsRateLimit = Boolean(text && looksLikeRateLimitText(text));
       if (textShowsRateLimit) {
@@ -3299,9 +3304,14 @@ function createRateLimitAutoResumeController(pi, clock = DEFAULT_CLOCK) {
           source: reset?.source ?? latestHint?.source ?? "assistant-message"
         });
       }
-      const stoppedOnHint = !assistant || assistant?.stopReason === "error" || assistant?.stopReason === "aborted";
+      const stoppedOnHint = !assistant || assistant?.stopReason === "error";
       if (!textShowsRateLimit && !stoppedOnHint) return false;
-      return latestHint ? scheduleFromHint(latestHint, ctx) : false;
+      if (!latestHint) return false;
+      if (latestHint.fromProviderResponse && !CODEX_TERMINAL_429_TEXT.test(text)) {
+        latestHint = void 0;
+        return false;
+      }
+      return scheduleFromHint(latestHint, ctx);
     },
     noteMessageEnd(event, _ctx) {
       const message2 = event?.message;
@@ -3319,9 +3329,14 @@ function createRateLimitAutoResumeController(pi, clock = DEFAULT_CLOCK) {
       });
     },
     noteProviderResponse(event, _ctx) {
-      if (Number(event?.status) !== 429) return;
+      const status = Number(event?.status);
+      if (status !== 429) {
+        if (Number.isFinite(status)) latestHint = void 0;
+        return;
+      }
       const reset = extractResetAtFromHeaders(event?.headers, clock.now());
       noteHint({
+        fromProviderResponse: true,
         model: stringValue(event?.model?.id) ?? stringValue(event?.model),
         provider: stringValue(event?.provider?.id) ?? stringValue(event?.provider),
         reason: "HTTP 429",
