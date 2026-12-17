@@ -6030,7 +6030,8 @@ function renderStatusLine(width, ctx, git, pi, theme, workingIndicator = "") {
   const cavemanGlyph = caveman ? cavemanActive ? CAVEMAN_ICON_ACTIVE : CAVEMAN_ICON_INACTIVE : "";
   const cavemanTone = cavemanIconTone(caveman?.getMode() ?? "off", cavemanActive);
   const contextSeparator = caveman ? ` ${statusSeparator}` : "";
-  const percentPlain = percent === null ? `${glyphs(ctx.cwd).ellipsis}%` : `${percent}%`;
+  const statusGlyphs = glyphs(ctx.cwd);
+  const percentPlain = percent === null ? `${statusGlyphs.ellipsis}%` : `${percent}%`;
   const subagentMarker = subagentStatuslineMarker(ctx.cwd);
   const rightPlain = subagentMarker ? `${percentPlain} ${subagentMarker.plain}` : percentPlain;
   const percentColor = percent === null ? "muted" : percent <= 15 ? "error" : percent <= 30 ? "warning" : "success";
@@ -6038,13 +6039,56 @@ function renderStatusLine(width, ctx, git, pi, theme, workingIndicator = "") {
   const thinkingToken = thinkingThemeToken(thinkingLevel);
   const accountColored = account ? `${separatorColored}${theme.fg("muted", account)}` : "";
   const leftColored = caveman ? `${theme.fg("accent", projectChunk)}${separatorColored}${theme.fg(thinkingToken, thinkingChunk)}${separatorColored}${theme.fg(cavemanTone, cavemanGlyph)}${theme.fg("muted", contextSeparator)}${theme.fg("accent", contextChunk.trimStart())}${accountColored}` : `${theme.fg("accent", projectChunk)}${separatorColored}${theme.fg(thinkingToken, thinkingChunk)}${theme.fg("accent", contextChunk)}${accountColored}`;
-  const right = subagentMarker ? `${theme.fg(percentColor, percentPlain)} ${subagentMarker.styled}` : theme.fg(percentColor, percentPlain);
-  const minimumGap = 1;
-  const gapWidth = Math.max(minimumGap, width - visibleWidth5(workingPrefix + leftColored) - visibleWidth5(rightPlain) - 2);
-  const filled = percent === null ? 0 : Math.round(gapWidth * (percent / 100));
-  const empty = Math.max(0, gapWidth - filled);
-  const bar = " ".repeat(empty) + theme.fg("warning", glyphs(ctx.cwd).line.repeat(filled));
-  return truncateToWidth8(`${workingPrefix}${leftColored} ${bar} ${right}`, width, "");
+  const percentColored = theme.fg(percentColor, percentPlain);
+  const right = subagentMarker ? `${percentColored} ${subagentMarker.styled}` : percentColored;
+  const left = workingPrefix + leftColored;
+  const gapWidth = width - visibleWidth5(left) - visibleWidth5(rightPlain) - 2;
+  if (gapWidth >= 1) {
+    const filled = percent === null ? 0 : Math.round(gapWidth * (percent / 100));
+    const empty = Math.max(0, gapWidth - filled);
+    const bar = " ".repeat(empty) + theme.fg("warning", statusGlyphs.line.repeat(filled));
+    return `${left} ${bar} ${right}`;
+  }
+  const indicator = buildVisibleMap(workingIndicator);
+  const activitySeparator = indicator.text.indexOf(" ");
+  const spinner = activitySeparator < 0 ? workingIndicator : truncateToWidth8(workingIndicator, visibleWidth5(indicator.text.slice(0, activitySeparator)), "");
+  const spinnerWidth = visibleWidth5(spinner);
+  const percentWidth = visibleWidth5(percentPlain);
+  let remaining = width - spinnerWidth - 1 - percentWidth;
+  if (remaining < 0) {
+    if (spinner) return spinnerWidth <= width ? spinner : "";
+    return width === percentWidth ? percentColored : "";
+  }
+  const ellipsis = statusGlyphs.ellipsis;
+  const ellipsisWidth = visibleWidth5(ellipsis);
+  let badge = "";
+  if (subagentMarker) {
+    const badgeBudget = remaining - 1;
+    const fullBadgeWidth = visibleWidth5(subagentMarker.plain);
+    if (badgeBudget >= fullBadgeWidth - 1 || badgeBudget > ellipsisWidth) {
+      const suffix = badgeBudget >= fullBadgeWidth - 1 ? "" : ellipsis;
+      const fitsWithPadding = badgeBudget >= fullBadgeWidth;
+      const styledBadge = fitsWithPadding ? subagentMarker.styled : truncateToWidth8(subagentMarker.styled, badgeBudget, suffix);
+      badge = ` ${styledBadge}`;
+      remaining -= 1 + (fitsWithPadding ? fullBadgeWidth : visibleWidth5(styledBadge));
+    }
+  }
+  let leading = spinner;
+  if (activitySeparator >= 0) {
+    const activity = workingIndicator.slice(indicator.rawIndexByVisibleIndex[activitySeparator + 1]);
+    const activityBudget = remaining - 1;
+    if (visibleWidth5(activity) <= activityBudget || activityBudget > ellipsisWidth) {
+      const message2 = truncateToWidth8(activity, activityBudget, ellipsis);
+      leading += ` ${message2}`;
+      remaining -= 1 + visibleWidth5(message2);
+    }
+  }
+  const detailBudget = remaining - (leading ? 1 : 0);
+  if (detailBudget > 0) {
+    const details = truncateToWidth8(leftColored, detailBudget, "", true);
+    leading += leading ? ` ${details}` : details;
+  }
+  return `${leading} ${percentColored}${badge}`;
 }
 
 // src/extensions/qol/thinking-timer.ts
